@@ -1,0 +1,32 @@
+curl -X POST https://order.gelatoapis.com/v4/orders \
+  -H 'Content-Type: application/json' \
+  -H 'X-API-KEY: a5c950f9-53aa-412c-9a3e-20d34aeacfb2-b2dc4882-fa0d-4fa3-809f-f7daba0580e7:bf341ffc-6f0b-464c-8625-aba84bed0745' \
+  -d '{
+    "orderType": "draft",
+    "orderReferenceId": "test-001",
+    "customerReferenceId": "test-customer-001",
+    "currency": "GBP",
+    "items": [
+      {
+        "itemReferenceId": "test-item-001",
+        "productUid": "wall_calendar_product_pf_slim148x400-mm_pt_250-gsm-coated-silk_cl_4-4_bt_wire-with-hook-top_ct_none_prt_none_ver",
+        "files": [
+          {
+            "type": "default",
+            "url": "https://raw.githubusercontent.com/jonasgitt/gelato-pdf-generator/f58aac4b63d6704d83a048ec2411f2226dd40ed0/output/38c4c73a-ab24-4316-8ea1-061b262b7606.pdf"
+          }
+        ],
+        "quantity": 1
+      }
+    ],
+    "shipmentMethodUid": "express",
+    "shippingAddress": {
+      "firstName": "Maxine",
+      "lastName": "Van Damme",
+      "addressLine1": "48 Clanricarde Gardens",
+      "city": "London",
+      "postCode": "W2 4JW",
+      "country": "GB",
+      "email": "vandammemaxine@gmail.com"
+    }
+  }'
