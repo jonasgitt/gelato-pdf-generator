@@ -1,0 +1,16 @@
+{
+  "name": "gelato-pdf-generator",
+  "version": "1.0.0",
+  "description": "Generate print-ready PDFs for Gelato print-on-demand API",
+  "main": "generate.ts",
+  "scripts": {
+    "generate": "npx tsx generate.ts"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "tsx": "^4.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0"
+  }
+}
