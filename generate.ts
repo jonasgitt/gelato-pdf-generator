@@ -1,6 +1,7 @@
 import { PDFDocument, rgb, StandardFonts, PDFPage } from 'pdf-lib';
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
+import { FONTS, FONT_SIZES, COLORS } from './config';
 
 interface PageData {
   pageNumber: number;
@@ -103,22 +104,22 @@ function drawCalendarGrid(
   const blockW = PAGE_W - mmToPoints(16);
   const titleY = PAGE_H / 2 - mmToPoints(20);
   const yearStr = String(year);
-  const yearWidth = fontRegular.widthOfTextAtSize(yearStr, 22);
+  const yearWidth = fontRegular.widthOfTextAtSize(yearStr, FONT_SIZES.year);
 
   // Title and year
   page.drawText(MONTH_NAMES[monthIndex0], {
     x: blockX,
     y: titleY,
-    size: 22,
+    size: FONT_SIZES.title,
     font: fontRegular,
-    color: rgb(0.15, 0.15, 0.15),
+    color: COLORS.title,
   });
   page.drawText(yearStr, {
     x: blockX + blockW - yearWidth,
     y: titleY,
-    size: 22,
+    size: FONT_SIZES.year,
     font: fontRegular,
-    color: rgb(0.15, 0.15, 0.15),
+    color: COLORS.year,
   });
 
   // Day labels header
@@ -127,13 +128,13 @@ function drawCalendarGrid(
   const headerY = titleY - mmToPoints(10);
 
   DAY_LABELS.forEach((label, idx) => {
-    const labelWidth = fontRegular.widthOfTextAtSize(label, 7);
+    const labelWidth = fontRegular.widthOfTextAtSize(label, FONT_SIZES.dayLabel);
     page.drawText(label, {
       x: blockX + colW * idx + (colW - labelWidth) / 2,
       y: headerY,
-      size: 7,
+      size: FONT_SIZES.dayLabel,
       font: fontRegular,
-      color: idx === 6 ? rgb(0.85, 0.2, 0.2) : rgb(0.4, 0.4, 0.4),
+      color: idx === 6 ? COLORS.dayLabelSunday : COLORS.dayLabel,
     });
   });
 
@@ -149,7 +150,7 @@ function drawCalendarGrid(
       start: { x: blockX + mmToPoints(2), y: rowY },
       end: { x: blockX + blockW - mmToPoints(2), y: rowY },
       thickness: 0.5,
-      color: rgb(0.75, 0.75, 0.75),
+      color: COLORS.gridLine,
     });
 
     const dayInMonth = r * 7 - firstColOffset + 1;
@@ -157,9 +158,9 @@ function drawCalendarGrid(
     page.drawText(String(isoWeek(refDate)), {
       x: blockX - mmToPoints(4),
       y: rowY - mmToPoints(7),
-      size: 5,
+      size: FONT_SIZES.weekNumber,
       font: fontLight,
-      color: rgb(0.6, 0.6, 0.6),
+      color: COLORS.weekNumber,
     });
 
     for (let c = 0; c < cols; c++) {
@@ -167,18 +168,17 @@ function drawCalendarGrid(
       if (!cell) continue;
 
       const dayStr = String(cell.day);
-      const fontSize = 11;
-      const textWidth = fontBold.widthOfTextAtSize(dayStr, fontSize);
+      const textWidth = fontBold.widthOfTextAtSize(dayStr, FONT_SIZES.day);
       const color = cell.muted
-        ? rgb(0.78, 0.78, 0.78)
+        ? COLORS.dayMuted
         : c === 6
-          ? rgb(0.85, 0.2, 0.2)
-          : rgb(0.15, 0.15, 0.15);
+          ? COLORS.daySunday
+          : COLORS.day;
 
       page.drawText(dayStr, {
         x: blockX + colW * c + (colW - textWidth) / 2,
         y: rowY - mmToPoints(8),
-        size: fontSize,
+        size: FONT_SIZES.day,
         font: cell.muted ? fontLight : fontBold,
         color,
       });
@@ -189,7 +189,7 @@ function drawCalendarGrid(
 async function generatePDF(inputPath: string): Promise<void> {
   // Read and parse input JSON
   const inputData: InputData = JSON.parse(readFileSync(inputPath, 'utf-8'));
-  const { orderId, pages } = inputData;
+  const { orderId, pages, startYear } = inputData;
 
   // Sort pages by pageNumber
   pages.sort((a, b) => a.pageNumber - b.pageNumber);
@@ -209,9 +209,9 @@ async function generatePDF(inputPath: string): Promise<void> {
   pdf.setProducer('gelato-pdf-generator');
 
   // Embed fonts
-  const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const fontLight = await pdf.embedFont(StandardFonts.HelveticaOblique);
+  const fontRegular = await pdf.embedFont(FONTS.regular);
+  const fontBold = await pdf.embedFont(FONTS.bold);
+  const fontLight = await pdf.embedFont(FONTS.light);
 
   // Process each page
   for (const pageData of pages) {
@@ -273,19 +273,32 @@ async function generatePDF(inputPath: string): Promise<void> {
         drawCalendarGrid(page, physicalWidth, physicalHeight, year, monthIndex, fontRegular, fontBold, fontLight);
       }
     } else {
-      // For cover pages, image fills content area with safe margins
-      const contentMargin = mmToPoints(8);
-      const maxW = physicalWidth - 2 * contentMargin;
-      const maxH = physicalHeight - 2 * contentMargin;
+      // For cover pages, image in upper part, year below
+      const imageHeight = physicalHeight * 0.8;
+      const imageY = physicalHeight - imageHeight;
+      const margin = mmToPoints(8);
+      const maxW = physicalWidth - 2 * margin;
+      const maxH = imageHeight - 2 * margin;
       const ratio = Math.min(maxW / embeddedImage.width, maxH / embeddedImage.height);
       const width = embeddedImage.width * ratio;
       const height = embeddedImage.height * ratio;
 
       page.drawImage(embeddedImage, {
         x: (physicalWidth - width) / 2,
-        y: (physicalHeight - height) / 2,
+        y: imageY + (imageHeight - height) / 2,
         width,
         height,
+      });
+
+      // Draw year below the image
+      const yearStr = String(startYear);
+      const yearWidth = fontRegular.widthOfTextAtSize(yearStr, FONT_SIZES.coverYear);
+      page.drawText(yearStr, {
+        x: (physicalWidth - yearWidth) / 2,
+        y: imageY - mmToPoints(20), // 20mm below image
+        size: FONT_SIZES.coverYear,
+        font: fontRegular,
+        color: COLORS.coverYear,
       });
     }
 
