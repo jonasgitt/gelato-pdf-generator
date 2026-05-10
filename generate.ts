@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { PDFDocument, rgb, StandardFonts, PDFPage } from 'pdf-lib';
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 
@@ -21,6 +21,62 @@ interface InputData {
 
 const MM_TO_POINTS = 2.8346;
 
+const MONTH_NAMES = [
+  "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+  "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+];
+
+const DAY_LABELS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+
+function mmToPoints(v: number): number {
+  return v * MM_TO_POINTS;
+}
+
+function parseNumber(value: string | number | null | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function getDaysInMonth(year: number, monthIndex0: number): number {
+  return new Date(year, monthIndex0 + 1, 0).getDate();
+}
+
+function getFirstDayMon0(year: number, monthIndex0: number): number {
+  const d = new Date(year, monthIndex0, 1).getDay();
+  return d === 0 ? 6 : d - 1;
+}
+
+function buildGrid(year: number, monthIndex0: number): { day: number; muted: boolean }[] {
+  const total = getDaysInMonth(year, monthIndex0);
+  const firstCol = getFirstDayMon0(year, monthIndex0);
+  const prevMonthDays = getDaysInMonth(year, monthIndex0 - 1);
+  const cells: { day: number; muted: boolean }[] = [];
+
+  for (let i = 0; i < firstCol; i++) {
+    const day = prevMonthDays - firstCol + 1 + i;
+    cells.push({ day, muted: true });
+  }
+
+  for (let d = 1; d <= total; d++) {
+    cells.push({ day: d, muted: false });
+  }
+
+  let next = 1;
+  while (cells.length < 42) {
+    cells.push({ day: next++, muted: true });
+  }
+
+  return cells;
+}
+
+function isoWeek(date: Date): number {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
 async function fetchImage(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) {
@@ -30,8 +86,104 @@ async function fetchImage(url: string): Promise<Uint8Array> {
   return new Uint8Array(arrayBuffer);
 }
 
-function mmToPoints(mm: number): number {
-  return mm * MM_TO_POINTS;
+function drawCalendarGrid(
+  page: PDFPage,
+  pageWidth: number,
+  pageHeight: number,
+  year: number,
+  monthIndex0: number,
+  fontRegular: any,
+  fontBold: any,
+  fontLight: any
+): void {
+  const PAGE_W = pageWidth;
+  const PAGE_H = pageHeight;
+
+  const blockX = mmToPoints(8);
+  const blockW = PAGE_W - mmToPoints(16);
+  const titleY = PAGE_H / 2 - mmToPoints(20);
+  const yearStr = String(year);
+  const yearWidth = fontRegular.widthOfTextAtSize(yearStr, 22);
+
+  // Title and year
+  page.drawText(MONTH_NAMES[monthIndex0], {
+    x: blockX,
+    y: titleY,
+    size: 22,
+    font: fontRegular,
+    color: rgb(0.15, 0.15, 0.15),
+  });
+  page.drawText(yearStr, {
+    x: blockX + blockW - yearWidth,
+    y: titleY,
+    size: 22,
+    font: fontRegular,
+    color: rgb(0.15, 0.15, 0.15),
+  });
+
+  // Day labels header
+  const cols = 7;
+  const colW = blockW / cols;
+  const headerY = titleY - mmToPoints(10);
+
+  DAY_LABELS.forEach((label, idx) => {
+    const labelWidth = fontRegular.widthOfTextAtSize(label, 7);
+    page.drawText(label, {
+      x: blockX + colW * idx + (colW - labelWidth) / 2,
+      y: headerY,
+      size: 7,
+      font: fontRegular,
+      color: idx === 6 ? rgb(0.85, 0.2, 0.2) : rgb(0.4, 0.4, 0.4),
+    });
+  });
+
+  // Grid
+  const grid = buildGrid(year, monthIndex0);
+  const rowH = mmToPoints(18);
+  const gridTop = headerY - mmToPoints(6);
+  const firstColOffset = getFirstDayMon0(year, monthIndex0);
+
+  for (let r = 0; r < 6; r++) {
+    const rowY = gridTop - rowH * r;
+    page.drawLine({
+      start: { x: blockX + mmToPoints(2), y: rowY },
+      end: { x: blockX + blockW - mmToPoints(2), y: rowY },
+      thickness: 0.5,
+      color: rgb(0.75, 0.75, 0.75),
+    });
+
+    const dayInMonth = r * 7 - firstColOffset + 1;
+    const refDate = new Date(year, monthIndex0, dayInMonth);
+    page.drawText(String(isoWeek(refDate)), {
+      x: blockX - mmToPoints(4),
+      y: rowY - mmToPoints(7),
+      size: 5,
+      font: fontLight,
+      color: rgb(0.6, 0.6, 0.6),
+    });
+
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r * 7 + c];
+      if (!cell) continue;
+
+      const dayStr = String(cell.day);
+      const fontSize = 11;
+      const textWidth = fontBold.widthOfTextAtSize(dayStr, fontSize);
+      const color = cell.muted
+        ? rgb(0.78, 0.78, 0.78)
+        : c === 6
+          ? rgb(0.85, 0.2, 0.2)
+          : rgb(0.15, 0.15, 0.15);
+
+      page.drawText(dayStr, {
+        x: blockX + colW * c + (colW - textWidth) / 2,
+        y: rowY - mmToPoints(8),
+        size: fontSize,
+        font: cell.muted ? fontLight : fontBold,
+        color,
+      });
+    }
+  }
 }
 
 async function generatePDF(inputPath: string): Promise<void> {
@@ -49,17 +201,6 @@ async function generatePDF(inputPath: string): Promise<void> {
   const physicalWidth = trimWidth + 2 * bleed;
   const physicalHeight = trimHeight + 2 * bleed;
 
-  // Content margins: 4mm outer, 8mm binding (left)
-  const leftMargin = mmToPoints(8);
-  const rightMargin = mmToPoints(4);
-  const topMargin = mmToPoints(4);
-  const bottomMargin = mmToPoints(4);
-
-  const contentWidth = physicalWidth - leftMargin - rightMargin;
-  const contentHeight = physicalHeight - topMargin - bottomMargin;
-  const contentX = leftMargin;
-  const contentY = bottomMargin;
-
   // Create PDF
   const pdf = await PDFDocument.create();
 
@@ -67,12 +208,14 @@ async function generatePDF(inputPath: string): Promise<void> {
   pdf.setTitle(orderId);
   pdf.setProducer('gelato-pdf-generator');
 
-  // Embed Helvetica font (even though no text is drawn, per instructions)
-  const helveticaFont = await pdf.embedFont(StandardFonts.Helvetica);
+  // Embed fonts
+  const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const fontLight = await pdf.embedFont(StandardFonts.HelveticaOblique);
 
   // Process each page
   for (const pageData of pages) {
-    const { pageNumber, imageUrl } = pageData;
+    const { pageNumber, imageUrl, type, month, year, monthIndex } = pageData;
     console.log(`Processing page ${pageNumber}...`);
 
     const page = pdf.addPage([physicalWidth, physicalHeight]);
@@ -105,24 +248,46 @@ async function generatePDF(inputPath: string): Promise<void> {
       }
     }
 
-    // Draw image to fill content area, maintaining aspect ratio, centered, no upscale
-    const imageWidth = embeddedImage.width;
-    const imageHeight = embeddedImage.height;
-    const scaleX = contentWidth / imageWidth;
-    const scaleY = contentHeight / imageHeight;
-    const scale = Math.min(scaleX, scaleY, 1); // No upscale
+    // For month pages with calendar grid, image goes in upper half
+    if (type === 'month') {
+      const imgArea = {
+        x: mmToPoints(8),
+        y: physicalHeight / 2,
+        w: physicalWidth - mmToPoints(16),
+        h: physicalHeight / 2 - mmToPoints(8),
+      };
 
-    const scaledWidth = imageWidth * scale;
-    const scaledHeight = imageHeight * scale;
-    const x = contentX + (contentWidth - scaledWidth) / 2;
-    const y = contentY + (contentHeight - scaledHeight) / 2;
+      const ratio = Math.min(imgArea.w / embeddedImage.width, imgArea.h / embeddedImage.height);
+      const width = embeddedImage.width * ratio;
+      const height = embeddedImage.height * ratio;
 
-    page.drawImage(embeddedImage, {
-      x,
-      y,
-      width: scaledWidth,
-      height: scaledHeight,
-    });
+      page.drawImage(embeddedImage, {
+        x: imgArea.x + (imgArea.w - width) / 2,
+        y: imgArea.y + (imgArea.h - height),
+        width,
+        height,
+      });
+
+      // Draw calendar grid in lower half
+      if (year !== undefined && monthIndex !== undefined) {
+        drawCalendarGrid(page, physicalWidth, physicalHeight, year, monthIndex, fontRegular, fontBold, fontLight);
+      }
+    } else {
+      // For cover pages, image fills content area with safe margins
+      const contentMargin = mmToPoints(8);
+      const maxW = physicalWidth - 2 * contentMargin;
+      const maxH = physicalHeight - 2 * contentMargin;
+      const ratio = Math.min(maxW / embeddedImage.width, maxH / embeddedImage.height);
+      const width = embeddedImage.width * ratio;
+      const height = embeddedImage.height * ratio;
+
+      page.drawImage(embeddedImage, {
+        x: (physicalWidth - width) / 2,
+        y: (physicalHeight - height) / 2,
+        width,
+        height,
+      });
+    }
 
     console.log(`Page ${pageNumber} written.`);
   }
